@@ -6,6 +6,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./icon.png",
+    "splash": { "backgroundColor": "#10132b" },
     "android": { "package": "com.joo.neromobaile" },
     "extra": { "eas": { "projectId": "3886f028-8d06-404d-81d0-14da57f6dff9" } }
   }
