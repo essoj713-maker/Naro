@@ -1,1060 +1,372 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  KeyboardAvoidingView,
-  Platform,
-  Alert,
-  FlatList,
-  ActivityIndicator,
-  ScrollView,
-} from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { NavigationContainer, useFocusEffect } from "@react-navigation/native";
-import { createNativeStackNavigator } from "@react-navigation/native-stack";
-import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
-import { StatusBar } from "expo-status-bar";
-import * as Location from "expo-location";
-import * as Notifications from "expo-notifications";
-import * as Device from "expo-device";
-import { Coordinates, CalculationMethod, PrayerTimes } from "adhan";
-import { initializeApp } from "firebase/app";
-import {
-  getFirestore,
-  collection,
-  addDoc,
-  query,
-  orderBy,
-  onSnapshot,
-  serverTimestamp,
-} from "firebase/firestore";
+import { SafeAreaView, StatusBar } from 'react-native';
+import { WebView } from 'react-native-webview';
 
-/* ======================= إعدادات التطبيق ======================= */
-// ضع بيانات مشروعك من Firebase هنا لتفعيل الشات الحي
-const firebaseConfig = {
-  apiKey: "PASTE_YOUR_API_KEY",
-  authDomain: "PASTE_YOUR_PROJECT.firebaseapp.com",
-  projectId: "PASTE_YOUR_PROJECT_ID",
-  storageBucket: "PASTE_YOUR_PROJECT.appspot.com",
-  messagingSenderId: "PASTE_SENDER_ID",
-  appId: "PASTE_APP_ID",
-};
+const html = String.raw`<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Nero Mobaile</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,sans-serif;user-select:none}
+body{background:#10132b;color:#fff;overflow:hidden;height:100vh}
+.scr{position:fixed;inset:0;display:none;overflow:auto;padding:20px;text-align:center;background:linear-gradient(160deg,#1b1f4b,#4a1d6b)}
+.scr.on{display:block}
+h1{font-size:34px;margin:14px;color:#ffd23f}
+input,select{width:100%;max-width:340px;padding:12px;margin:6px;border-radius:12px;border:0;font-size:16px;color:#111;user-select:text}
+button{padding:12px 18px;margin:5px;border:0;border-radius:12px;background:#ff5d8f;color:#fff;font-size:16px;font-weight:bold}
+.card{background:#ffffff1c;border-radius:14px;padding:12px;margin:10px auto;max-width:360px;line-height:1.9}
+#game{padding:0;overflow:hidden}
+canvas{display:block;touch-action:none}
+#hud{position:fixed;top:6px;right:6px;left:6px;background:#000a;border-radius:10px;padding:6px;font-size:13px;line-height:1.7}
+#bar{position:fixed;top:74px;right:6px;left:6px;display:flex;flex-wrap:wrap}
+#bar button{padding:8px 10px;font-size:13px;margin:2px}
+#pad{position:fixed;bottom:20px;left:20px;width:140px;height:140px;border-radius:50%;background:#fff2;touch-action:none}
+#act{position:fixed;bottom:40px;right:20px;width:90px;height:90px;border-radius:50%;font-size:34px}
+#pray{z-index:9;background:#063b2d;padding-top:25vh}
+#pray h1{font-size:44px;line-height:1.8}
+</style>
+</head>
+<body>
 
-// ضع مفتاح Gemini API هنا لتفعيل ردود Naro الحقيقية
-const GEMINI_API_KEY = "PASTE_YOUR_GEMINI_API_KEY";
-const GEMINI_MODEL = "gemini-2.5-flash";
+<div id="login" class="scr on">
+  <h1>🎮 Nero Mobaile</h1>
+  <div class="card">مدينتك وعالمك المفتوح 🌍</div>
+  <input id="u" placeholder="اسم المستخدم" autocapitalize="off">
+  <input id="p" type="password" placeholder="كلمة السر">
+  <div><button onclick="login()">دخول</button><button onclick="register()">تسجيل جديد</button></div>
+  <p id="msg"></p>
+</div>
 
-// إعدادات الدفع والأدمن
-const WALLET_NUMBER = "01121808240";
-const MONTHLY_PRICE = "5 جنيه";
-const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+<div id="wait" class="scr">
+  <h1>⏳ اصبر</h1>
+  <div class="card">لحد ما الـ Joo مطور اللعبة يقبلك</div>
+  <div class="card">اشتراك الشهر: <b>5 جنيه</b><br>حوّل على الرقم:<br><b dir="ltr" style="font-size:22px">01121808240</b><br>وابعت لـ Joo اسم المستخدم وإثبات التحويل</div>
+  <button onclick="show('login')">رجوع</button>
+</div>
 
-const ADMIN_CONFIG = Object.freeze({
-  username: "youssef",
-  secretKey: "##Yossefjoo011!-",
-});
+<div id="admin" class="scr">
+  <h1>👑 إدارة Joo</h1>
+  <div id="list"></div>
+  <button onclick="startGame()">▶️ العب</button>
+  <button onclick="show('login')">خروج</button>
+</div>
 
-const ROOM_ID = "room_general";
-const USERS_KEY = "naro_users_v2";
-const SESSION_KEY = "naro_session_v2";
-const LOCATION_KEY = "naro_last_location_v2";
+<div id="game" class="scr">
+  <canvas id="c"></canvas>
+  <div id="hud"></div>
+  <div id="bar">
+    <button onclick="openMap('egypt')">🛣️ عواصم مصر</button>
+    <button onclick="openMap('world')">✈️ المطار</button>
+    <button onclick="mission()">📦 مهمة</button>
+    <button onclick="race()">🏁 سباق</button>
+    <button onclick="prayNow()">🕌 تجربة الصلاة</button>
+  </div>
+  <div id="pad"></div>
+  <button id="act" onclick="toggleCar()">🚗</button>
+</div>
 
-const PRAYER_LABELS = {
-  fajr: "الفجر",
-  dhuhr: "الضهر",
-  asr: "العصر",
-  maghrib: "المغرب",
-  isha: "العشاء",
-};
+<div id="travel" class="scr">
+  <h1 id="ttl"></h1>
+  <select id="dest"></select><br>
+  <button onclick="go()">سافر</button><button onclick="show('game')">رجوع</button>
+</div>
 
-let db = null;
-try {
-  if (firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("PASTE_YOUR_")) {
-    const firebaseApp = initializeApp(firebaseConfig);
-    db = getFirestore(firebaseApp);
-  }
-} catch {
-  db = null;
+<div id="pray" class="scr">
+  <h1>🕌<br>الله أكبر الله أكبر<br><span id="pname"></span></h1>
+  <p>اللعبة واقفة لحد ما تخلص صلاتك</p><br>
+  <button onclick="donePray()">✅ خلصت الصلاة</button>
+</div>
+
+<script>
+var $ = function(id){ return document.getElementById(id); };
+function load(k, d){ try { return JSON.parse(localStorage.getItem(k)) || d; } catch(e){ return d; } }
+function save(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+var users = load('users', {}), current = '', isAdmin = false;
+var MONTH = 30*24*3600*1000;
+
+function show(id){
+  var s = document.querySelectorAll('.scr');
+  for (var i=0;i<s.length;i++) s[i].classList.toggle('on', s[i].id===id);
 }
+function hash(s){ var h=5381; for(var i=0;i<s.length;i++) h=((h*33)^s.charCodeAt(i))>>>0; return h; }
+var ADMIN = hash('youssef:Yossefjoo1111');
 
-function hasActiveSubscription(profile) {
-  if (!profile) return false;
-  if (profile.isAdmin === true) return true;
-  if (!profile.subscriptionActive) return false;
-  if (!profile.subscriptionExpiresAt) return false;
-  return profile.subscriptionExpiresAt > Date.now();
+function register(){
+  var n=$('u').value.trim().toLowerCase(), p=$('p').value;
+  if(n.length<3 || p.length<6){ $('msg').textContent='الاسم 3 حروف والسر 6 على الأقل'; return; }
+  if(n==='youssef' || users.hasOwnProperty(n)){ $('msg').textContent='الاسم مستخدم'; return; }
+  users[n]={h:hash(p), until:0}; save('users',users); show('wait');
 }
-
-function normalizeUsername(raw) {
-  return (raw || "").trim().toLowerCase();
+function login(){
+  var n=$('u').value.trim().toLowerCase(), p=$('p').value;
+  $('p').value='';
+  if(hash(n+':'+p)===ADMIN){ isAdmin=true; current='Joo'; renderAdmin(); show('admin'); return; }
+  var x = users.hasOwnProperty(n) ? users[n] : null;
+  if(!x || x.h!==hash(p)){ $('msg').textContent='بيانات غلط'; return; }
+  if(x.until < Date.now()){ show('wait'); return; }
+  isAdmin=false; current=n; startGame();
 }
-
-/* ======================= Auth & RBAC ======================= */
-const AuthContext = createContext(null);
-
-function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  const loadUsersMap = useCallback(async () => {
-    const raw = await AsyncStorage.getItem(USERS_KEY);
-    return raw ? JSON.parse(raw) : {};
-  }, []);
-
-  const saveUsersMap = useCallback(async (map) => {
-    await AsyncStorage.setItem(USERS_KEY, JSON.stringify(map));
-  }, []);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const sessionRaw = await AsyncStorage.getItem(SESSION_KEY);
-        if (sessionRaw) {
-          const parsed = JSON.parse(sessionRaw);
-          const users = await loadUsersMap();
-          const fresh = users[normalizeUsername(parsed.username)];
-          if (fresh) {
-            setUser(fresh);
-            await AsyncStorage.setItem(SESSION_KEY, JSON.stringify(fresh));
-          } else {
-            await AsyncStorage.removeItem(SESSION_KEY);
-          }
-        }
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [loadUsersMap]);
-
-  async function signup(username, password, adminCode) {
-    const cleanName = normalizeUsername(username);
-    if (!cleanName) throw new Error("اكتب اسم مستخدم صحيح");
-
-    const users = await loadUsersMap();
-    if (users[cleanName]) throw new Error("الاسم ده مستخدم قبل كده");
-
-    const isAdminAttempt = cleanName === normalizeUsername(ADMIN_CONFIG.username);
-    if (isAdminAttempt && adminCode !== ADMIN_CONFIG.secretKey) {
-      throw new Error("اسم المستخدم ده مخصص للأدمن فقط والكود غير صحيح.");
-    }
-
-    const isAdmin = isAdminAttempt && adminCode === ADMIN_CONFIG.secretKey;
-
-    const newUser = {
-      username: cleanName,
-      password,
-      role: isAdmin ? "admin" : "member",
-      isAdmin,
-      subscriptionActive: isAdmin,
-      subscriptionExpiresAt: null,
-      prayerLog: {},
-      createdAt: Date.now(),
-    };
-
-    users[cleanName] = newUser;
-    await saveUsersMap(users);
-    await AsyncStorage.setItem(SESSION_KEY, JSON.stringify(newUser));
-    setUser(newUser);
-  }
-
-  async function login(username, password) {
-    const cleanName = normalizeUsername(username);
-    const users = await loadUsersMap();
-    const found = users[cleanName];
-    if (!found || found.password !== password) {
-      throw new Error("اسم المستخدم أو كلمة السر غلط");
-    }
-
-    const normalizedUser = {
-      ...found,
-      role: found.isAdmin ? "admin" : "member",
-    };
-
-    users[cleanName] = normalizedUser;
-    await saveUsersMap(users);
-    await AsyncStorage.setItem(SESSION_KEY, JSON.stringify(normalizedUser));
-    setUser(normalizedUser);
-  }
-
-  async function logout() {
-    await AsyncStorage.removeItem(SESSION_KEY);
-    setUser(null);
-  }
-
-  async function updateUser(targetUsername, patch, options = { allowSelfPrayerLog: false }) {
-    const cleanTarget = normalizeUsername(targetUsername);
-    const isSelf = user && normalizeUsername(user.username) === cleanTarget;
-    const isAdminCaller = user && user.isAdmin === true;
-
-    if (!isAdminCaller && !(isSelf && options.allowSelfPrayerLog)) {
-      throw new Error("غير مصرح لك بتنفيذ هذا الإجراء.");
-    }
-
-    const users = await loadUsersMap();
-    if (!users[cleanTarget]) return;
-
-    const safePatch = isAdminCaller
-      ? { ...patch }
-      : { prayerLog: patch.prayerLog ?? users[cleanTarget].prayerLog };
-
-    delete safePatch.username;
-    delete safePatch.role;
-    delete safePatch.isAdmin;
-
-    users[cleanTarget] = { ...users[cleanTarget], ...safePatch };
-    await saveUsersMap(users);
-
-    if (isSelf) {
-      const updatedSelf = users[cleanTarget];
-      setUser(updatedSelf);
-      await AsyncStorage.setItem(SESSION_KEY, JSON.stringify(updatedSelf));
-    }
-  }
-
-  async function getAllUsers() {
-    if (!user || user.isAdmin !== true) {
-      throw new Error("لوحة الإدارة متاحة للأدمن فقط.");
-    }
-    return loadUsersMap();
-  }
-
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        loading,
-        signup,
-        login,
-        logout,
-        updateUser,
-        getAllUsers,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
-  );
-}
-
-function useAuth() {
-  return useContext(AuthContext);
-}
-
-/* ======================= مواعيد الصلاة ======================= */
-function getTodayPrayerTimes(latitude, longitude, date = new Date()) {
-  const coordinates = new Coordinates(latitude, longitude);
-  const params = CalculationMethod.Egyptian();
-  const times = new PrayerTimes(coordinates, date, params);
-  return {
-    fajr: times.fajr,
-    dhuhr: times.dhuhr,
-    asr: times.asr,
-    maghrib: times.maghrib,
-    isha: times.isha,
-  };
-}
-
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
-
-async function registerForLocalNotifications() {
-  if (Platform.OS === "android") {
-    await Notifications.setNotificationChannelAsync("adhan", {
-      name: "مواعيد الصلاة",
-      importance: Notifications.AndroidImportance.HIGH,
-      sound: "default",
-    });
-  }
-  if (Device.isDevice) {
-    const { status } = await Notifications.getPermissionsAsync();
-    if (status !== "granted") {
-      await Notifications.requestPermissionsAsync();
-    }
-  }
-}
-
-async function scheduleTodayAdhanNotifications(latitude, longitude) {
-  await Notifications.cancelAllScheduledNotificationsAsync();
-  const times = getTodayPrayerTimes(latitude, longitude);
-  const now = new Date();
-  for (const key of Object.keys(PRAYER_LABELS)) {
-    const time = times[key];
-    if (time > now) {
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: `حان وقت صلاة ${PRAYER_LABELS[key]}`,
-          body: "حي على الصلاة، حي على الفلاح 🕌",
-          sound: "default",
-        },
-        trigger: time,
-      });
-    }
-  }
-}
-
-/* ======================= شاشات الدخول والتسجيل ======================= */
-function LoginScreen({ navigation }) {
-  const { login } = useAuth();
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function handleLogin() {
-    if (!username.trim() || !password) {
-      return Alert.alert("تنبيه", "لازم تكتب اسم المستخدم وكلمة السر");
-    }
-    setBusy(true);
-    try {
-      await login(username, password);
-    } catch (e) {
-      Alert.alert("خطأ", e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-    >
-      <Text style={styles.logo}>Naro</Text>
-      <Text style={styles.subtitle}>سجّل دخولك عشان تكمل</Text>
-      <TextInput
-        style={styles.input}
-        placeholder="اسم المستخدم"
-        autoCapitalize="none"
-        value={username}
-        onChangeText={setUsername}
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="كلمة السر"
-        secureTextEntry
-        value={password}
-        onChangeText={setPassword}
-      />
-      <TouchableOpacity style={styles.button} onPress={handleLogin} disabled={busy}>
-        <Text style={styles.buttonText}>{busy ? "جاري الدخول..." : "دخول"}</Text>
-      </TouchableOpacity>
-      <TouchableOpacity onPress={() => navigation.navigate("Signup")}>
-        <Text style={styles.link}>لسه معندكش حساب؟ اعمل واحد</Text>
-      </TouchableOpacity>
-    </KeyboardAvoidingView>
-  );
-}
-
-function SignupScreen({ navigation }) {
-  const { signup } = useAuth();
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [adminCode, setAdminCode] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const looksLikeAdminName = normalizeUsername(username) === normalizeUsername(ADMIN_CONFIG.username);
-
-  async function handleSignup() {
-    if (!username.trim() || !password) {
-      return Alert.alert("تنبيه", "لازم تكتب اسم المستخدم وكلمة السر");
-    }
-    if (password.length < 6) {
-      return Alert.alert("تنبيه", "كلمة السر لازم تكون 6 أحرف أو أرقام على الأقل");
-    }
-    setBusy(true);
-    try {
-      await signup(username, password, adminCode);
-    } catch (e) {
-      Alert.alert("خطأ", e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-    >
-      <Text style={styles.logo}>Naro</Text>
-      <Text style={styles.subtitle}>اعمل حساب جديد</Text>
-      <TextInput
-        style={styles.input}
-        placeholder="اسم المستخدم"
-        autoCapitalize="none"
-        value={username}
-        onChangeText={setUsername}
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="كلمة السر (6 أحرف/أرقام فأكثر)"
-        secureTextEntry
-        value={password}
-        onChangeText={setPassword}
-      />
-      {looksLikeAdminName && (
-        <TextInput
-          style={styles.input}
-          placeholder="كود التحقق الخاص بالأدمن"
-          secureTextEntry
-          autoCapitalize="none"
-          value={adminCode}
-          onChangeText={setAdminCode}
-        />
-      )}
-      <TouchableOpacity style={styles.button} onPress={handleSignup} disabled={busy}>
-        <Text style={styles.buttonText}>{busy ? "جاري التسجيل..." : "تسجيل"}</Text>
-      </TouchableOpacity>
-      <TouchableOpacity onPress={() => navigation.navigate("Login")}>
-        <Text style={styles.link}>عندك حساب بالفعل؟ ادخل</Text>
-      </TouchableOpacity>
-    </KeyboardAvoidingView>
-  );
-}
-
-/* ======================= الشات الجماعي ======================= */
-function ChatScreen() {
-  const { user } = useAuth();
-  const [messages, setMessages] = useState([]);
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  const listRef = useRef(null);
-
-  useEffect(() => {
-    if (!hasActiveSubscription(user) || !db) return;
-    const q = query(collection(db, "rooms", ROOM_ID, "messages"), orderBy("createdAt", "asc"));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        setMessages(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-        setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
-      },
-      () => {
-        Alert.alert("تنبيه", "تعذر الاتصال بقاعدة بيانات الشات. تأكد من إعدادات Firebase.");
-      }
-    );
-    return unsub;
-  }, [user]);
-
-  async function sendMessage() {
-    if (!text.trim() || sending) return;
-    if (!hasActiveSubscription(user)) {
-      return Alert.alert("الاشتراك مطلوب", "يجب تفعيل الاشتراك أولاً لإرسال الرسائل.");
-    }
-    if (!db) {
-      return Alert.alert("إعداد Firebase ناقص", "أضف بيانات مشروع Firebase في أعلى الكود لتفعيل الشات.");
-    }
-    const toSend = text.trim();
-    setText("");
-    setSending(true);
-    try {
-      await addDoc(collection(db, "rooms", ROOM_ID, "messages"), {
-        text: toSend,
-        sender: user.username,
-        createdAt: serverTimestamp(),
-      });
-    } catch {
-      Alert.alert("خطأ", "لم يتم إرسال الرسالة، تحقق من الإنترنت وFirebase.");
-    } finally {
-      setSending(false);
-    }
-  }
-
-  return (
-    <KeyboardAvoidingView
-      style={styles.chatContainer}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={90}
-    >
-      {!db && (
-        <View style={styles.configBanner}>
-          <Text style={styles.configBannerText}>
-            الشات محتاج بيانات Firebase في أعلى الكود عشان يشتغل بينك وبين صحابك.
-          </Text>
-        </View>
-      )}
-      <FlatList
-        ref={listRef}
-        data={messages}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={{ padding: 12 }}
-        renderItem={({ item }) => {
-          const mine = item.sender === user.username;
-          return (
-            <View style={[styles.bubble, mine ? styles.myBubble : styles.theirBubble]}>
-              {!mine && <Text style={styles.sender}>{item.sender}</Text>}
-              <Text style={mine ? styles.myText : styles.theirText}>{item.text}</Text>
-            </View>
-          );
-        }}
-      />
-      <View style={styles.inputRow}>
-        <TextInput
-          style={styles.chatInput}
-          placeholder="اكتب رسالة..."
-          value={text}
-          onChangeText={setText}
-          onSubmitEditing={sendMessage}
-        />
-        <TouchableOpacity style={styles.sendBtn} onPress={sendMessage} disabled={sending}>
-          <Text style={styles.sendText}>{sending ? "..." : "بعت"}</Text>
-        </TouchableOpacity>
-      </View>
-    </KeyboardAvoidingView>
-  );
-}
-
-/* ======================= مساعد Naro (ذكاء اصطناعي حقيقي) ======================= */
-async function askGeminiAssistant(historyMessages, latestPrompt) {
-  if (!GEMINI_API_KEY || GEMINI_API_KEY.startsWith("PASTE_YOUR_")) {
-    throw new Error("لم يتم ضبط مفتاح GEMINI_API_KEY بعد في إعدادات التطبيق.");
-  }
-
-  const contents = historyMessages.slice(-12).map((m) => ({
-    role: m.role === "assistant" ? "model" : "user",
-    parts: [{ text: m.text }],
-  }));
-
-  contents.push({
-    role: "user",
-    parts: [{ text: latestPrompt }],
+function renderAdmin(){
+  var box=$('list'); box.innerHTML='';
+  var names=Object.keys(users);
+  if(!names.length) box.textContent='مفيش طلبات لسه';
+  names.forEach(function(n){
+    var d=document.createElement('div'); d.className='card';
+    var on=users[n].until>Date.now();
+    d.textContent=n+' — '+(on?'✅ مشترك':'⏳ مستني')+' ';
+    var b=document.createElement('button');
+    b.textContent=on?'إلغاء':'قبول شهر';
+    b.onclick=function(){ users[n].until=on?0:Date.now()+MONTH; save('users',users); renderAdmin(); };
+    d.appendChild(b); box.appendChild(d);
   });
-
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(
-    GEMINI_API_KEY
-  )}`;
-
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [
-          {
-            text: "أنت مساعد ذكي ودود اسمك نارو (Naro) داخل تطبيق عربي. أجب بوضوح واختصار ومساعدة عملية باللغة العربية.",
-          },
-        ],
-      },
-      contents,
-    }),
-  });
-
-  const data = await response.json();
-  if (!response.ok) {
-    const apiMessage = data?.error?.message || "حدث خطأ أثناء الاتصال بخدمة الذكاء الاصطناعي.";
-    throw new Error(apiMessage);
-  }
-
-  const replyText =
-    data?.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text)
-      .filter(Boolean)
-      .join("\n")
-      .trim() || "";
-
-  if (!replyText) {
-    throw new Error("لم يرجع النموذج رداً نصياً واضحاً.");
-  }
-
-  return replyText;
 }
 
-function NaroScreen() {
-  const { user } = useAuth();
-  const [messages, setMessages] = useState([
-    { id: "welcome", role: "assistant", text: "أهلاً بك، أنا نارو. اسألني في أي موضوع تحبه." },
-  ]);
-  const [text, setText] = useState("");
-  const [thinking, setThinking] = useState(false);
-  const listRef = useRef(null);
+// محافظات مصر: الاسم، خط العرض، خط الطول
+var EG = [['القاهرة',30.04,31.24],['الجيزة',30.01,31.21],['الإسكندرية',31.20,29.92],['بنها',30.46,31.18],['طنطا',30.79,31.00],['المنصورة',31.04,31.38],['الزقازيق',30.59,31.50],['شبين الكوم',30.55,31.01],['كفر الشيخ',31.11,30.94],['دمنهور',31.04,30.47],['دمياط',31.42,31.81],['بورسعيد',31.27,32.30],['الإسماعيلية',30.60,32.27],['السويس',29.97,32.55],['الفيوم',29.31,30.84],['بني سويف',29.07,31.10],['المنيا',28.11,30.75],['أسيوط',27.18,31.18],['سوهاج',26.56,31.69],['قنا',26.16,32.73],['الأقصر',25.69,32.64],['أسوان',24.09,32.90],['الغردقة',27.26,33.81],['الخارجة',25.45,30.55],['مرسى مطروح',31.35,27.24],['العريش',31.13,33.80],['الطور',28.24,33.62]];
 
-  async function send() {
-    if (!text.trim() || thinking) return;
-    if (!hasActiveSubscription(user)) {
-      return Alert.alert("الاشتراك مطلوب", "يجب تفعيل الاشتراك أولاً لاستخدام نارو.");
+var WORLD = ('مصر:القاهرة,السعودية:الرياض,الإمارات:أبوظبي,الكويت:الكويت,قطر:الدوحة,البحرين:المنامة,عمان:مسقط,اليمن:صنعاء,العراق:بغداد,سوريا:دمشق,لبنان:بيروت,الأردن:عمّان,فلسطين:القدس,ليبيا:طرابلس,تونس:تونس,الجزائر:الجزائر,المغرب:الرباط,موريتانيا:نواكشوط,السودان:الخرطوم,الصومال:مقديشو,جيبوتي:جيبوتي,جزر القمر:موروني,'
++'تركيا:أنقرة,إيران:طهران,أفغانستان:كابل,باكستان:إسلام آباد,الهند:نيودلهي,بنغلاديش:دكا,نيبال:كاتماندو,بوتان:تيمفو,سريلانكا:سري جاياواردنابورا كوتي,المالديف:ماليه,الصين:بكين,اليابان:طوكيو,كوريا الجنوبية:سول,كوريا الشمالية:بيونغ يانغ,منغوليا:أولان باتور,تايلاند:بانكوك,فيتنام:هانوي,لاوس:فيينتيان,كمبوديا:بنوم بنه,ميانمار:نايبيداو,ماليزيا:كوالالمبور,سنغافورة:سنغافورة,إندونيسيا:جاكرتا,الفلبين:مانيلا,بروناي:بندر سري بكاوان,تيمور الشرقية:ديلي,'
++'كازاخستان:أستانا,أوزبكستان:طشقند,تركمانستان:عشق آباد,طاجيكستان:دوشنبه,قيرغيزستان:بيشكيك,أذربيجان:باكو,أرمينيا:يريفان,جورجيا:تبليسي,قبرص:نيقوسيا,'
++'بريطانيا:لندن,أيرلندا:دبلن,فرنسا:باريس,ألمانيا:برلين,إيطاليا:روما,إسبانيا:مدريد,البرتغال:لشبونة,هولندا:أمستردام,بلجيكا:بروكسل,لوكسمبورغ:لوكسمبورغ,سويسرا:برن,النمسا:فيينا,الدنمارك:كوبنهاغن,النرويج:أوسلو,السويد:ستوكهولم,فنلندا:هلسنكي,آيسلندا:ريكيافيك,بولندا:وارسو,التشيك:براغ,سلوفاكيا:براتيسلافا,المجر:بودابست,رومانيا:بوخارست,بلغاريا:صوفيا,اليونان:أثينا,ألبانيا:تيرانا,مقدونيا الشمالية:سكوبيه,صربيا:بلغراد,الجبل الأسود:بودغوريتسا,البوسنة والهرسك:سراييفو,كرواتيا:زغرب,سلوفينيا:ليوبليانا,مالطا:فاليتا,أندورا:أندورا لا فيلا,موناكو:موناكو,سان مارينو:سان مارينو,الفاتيكان:الفاتيكان,ليختنشتاين:فادوتس,إستونيا:تالين,لاتفيا:ريغا,ليتوانيا:فيلنيوس,بيلاروسيا:مينسك,أوكرانيا:كييف,مولدوفا:كيشيناو,روسيا:موسكو,'
++'نيجيريا:أبوجا,إثيوبيا:أديس أبابا,كينيا:نيروبي,تنزانيا:دودوما,أوغندا:كمبالا,رواندا:كيغالي,بوروندي:غيتيغا,جنوب السودان:جوبا,إريتريا:أسمرة,تشاد:نجامينا,النيجر:نيامي,مالي:باماكو,السنغال:داكار,غامبيا:بانجول,غينيا بيساو:بيساو,غينيا:كوناكري,سيراليون:فريتاون,ليبيريا:مونروفيا,ساحل العاج:ياموسوكرو,غانا:أكرا,توغو:لومي,بنين:بورتو نوفو,بوركينا فاسو:واغادوغو,الرأس الأخضر:برايا,الكاميرون:ياوندي,أفريقيا الوسطى:بانغي,غينيا الاستوائية:مالابو,الغابون:ليبرفيل,الكونغو:برازافيل,الكونغو الديمقراطية:كينشاسا,ساو تومي وبرينسيب:ساو تومي,أنغولا:لواندا,زامبيا:لوساكا,زيمبابوي:هراري,مالاوي:ليلونغوي,موزمبيق:مابوتو,بوتسوانا:غابورون,ناميبيا:ويندهوك,جنوب أفريقيا:بريتوريا,ليسوتو:ماسيرو,إسواتيني:مبابان,مدغشقر:أنتاناناريفو,موريشيوس:بورت لويس,سيشل:فيكتوريا,'
++'أمريكا:واشنطن,كندا:أوتاوا,المكسيك:مكسيكو سيتي,غواتيمالا:غواتيمالا,بليز:بلموبان,السلفادور:سان سلفادور,هندوراس:تيغوسيغالبا,نيكاراغوا:ماناغوا,كوستاريكا:سان خوسيه,بنما:بنما,كوبا:هافانا,جامايكا:كينغستون,هايتي:بورت أو برانس,الدومينيكان:سانتو دومينغو,الباهاما:ناساو,باربادوس:بريدج تاون,ترينيداد وتوباغو:بورت أوف سبين,غرينادا:سانت جورجز,سانت لوسيا:كاستريس,سانت فنسنت:كينغستاون,أنتيغوا وبربودا:سانت جونز,دومينيكا:روسو,سانت كيتس ونيفيس:باستير,'
++'البرازيل:برازيليا,الأرجنتين:بوينس آيرس,تشيلي:سانتياغو,بيرو:ليما,كولومبيا:بوغوتا,فنزويلا:كاراكاس,الإكوادور:كيتو,بوليفيا:سوكري,باراغواي:أسونسيون,أوروغواي:مونتيفيديو,غيانا:جورج تاون,سورينام:باراماريبو,'
++'أستراليا:كانبرا,نيوزيلندا:ويلينغتون,فيجي:سوفا,بابوا غينيا الجديدة:بورت مورسبي,ساموا:آبيا,تونغا:نوكوألوفا,فانواتو:بورت فيلا,جزر سليمان:هونيارا,كيريباتي:تاراوا,توفالو:فونافوتي,ناورو:يارين,بالاو:نغيرولمود,جزر مارشال:ماجورو,ميكرونيزيا:باليكير').split(',').map(function(s){return s.split(':');});
+
+var cv=$('c'), g=cv.getContext('2d');
+var S=load('game',{money:0,city:'القاهرة',country:'مصر',eg:0});
+var me={x:130,y:130}, inCar=false, move={x:0,y:0}, target=null, left=0, people=[], cars=[], mode='egypt', running=false, last=0;
+var BLOCK=260, ROAD=70, SIZE=BLOCK*12;
+var STREETS=['شارع النيل','شارع التحرير','شارع الجمهورية','شارع الحرية','شارع السلام','شارع النصر','شارع الجلاء','شارع المحطة','شارع البحر','شارع الورد','شارع الأمل','شارع النور'];
+
+function resize(){ cv.width=innerWidth; cv.height=innerHeight; }
+onresize=resize; resize();
+function rnd(n){ return Math.random()*n; }
+function roadPoint(){ return {x:Math.floor(rnd(12))*BLOCK+35, y:rnd(SIZE)}; }
+function buildCity(){
+  me={x:35,y:130}; ang=Math.PI; target=null; people=[]; cars=[];
+  for(var i=0;i<70;i++){ var p=roadPoint(); p.v=20+rnd(30); p.n=i; p.phone=i%2===0; people.push(p); }
+  for(var j=0;j<25;j++){ var q=roadPoint(); q.v=90+rnd(80); q.hue=(j*67)%360; cars.push(q); }
+}
+function startGame(){ buildCity(); show('game'); resize(); if(!running){ running=true; requestAnimationFrame(loop); } }
+function toggleCar(){ inCar=!inCar; $('act').textContent=inCar?'🚶':'🚗'; }
+function mission(){ var p=roadPoint(); target={x:p.x,y:p.y,type:'delivery'}; left=0; }
+function race(){ var p=roadPoint(); target={x:p.x,y:p.y,type:'race'}; left=(Math.abs(p.x-me.x)+Math.abs(p.y-me.y))/150+10; if(!inCar) toggleCar(); }
+
+function openMap(m){
+  mode=m; $('ttl').textContent=m==='egypt'?'🛣️ سافر بالعربية':'✈️ مطار Nero';
+  if(m==='egypt' && S.country!=='مصر'){ alert('ارجع مصر بالطيارة الأول'); return; }
+  var list=m==='egypt'?EG.map(function(e){return e[0];}):WORLD.map(function(w){return w[0]+' - '+w[1];});
+  $('dest').innerHTML='';
+  list.forEach(function(t,i){ var o=document.createElement('option'); o.value=i; o.textContent=t; $('dest').appendChild(o); });
+  show('travel');
+}
+function go(){
+  var i=+$('dest').value;
+  if(mode==='egypt'){ S.city=EG[i][0]; S.eg=i; S.country='مصر'; }
+  else { S.country=WORLD[i][0]; S.city=WORLD[i][1]; if(S.country==='مصر') S.eg=0; }
+  save('game',S); buildCity(); show('game');
+}
+
+// حساب مواقيت الصلاة من غير نت (طريقة الهيئة المصرية) حسب محافظة مصرية
+function times(date, lat, lon){
+  var r=Math.PI/180;
+  var d=Date.UTC(date.getFullYear(),date.getMonth(),date.getDate(),12)/86400000+2440587.5-2451545;
+  var gm=(357.529+0.98560028*d)%360, q=(280.459+0.98564736*d)%360;
+  var L=q+1.915*Math.sin(gm*r)+0.020*Math.sin(2*gm*r), e=23.439-0.00000036*d;
+  var ra=Math.atan2(Math.cos(e*r)*Math.sin(L*r),Math.cos(L*r))/r/15;
+  var dec=Math.asin(Math.sin(e*r)*Math.sin(L*r))/r;
+  var eqt=((q/15-ra)%24+36)%24-12;
+  var noon=12-lon/15-eqt-date.getTimezoneOffset()/60;
+  function ang(a){ return Math.acos((Math.sin(a*r)-Math.sin(lat*r)*Math.sin(dec*r))/(Math.cos(lat*r)*Math.cos(dec*r)))/r/15; }
+  var asr=Math.atan(1/(1+Math.tan(Math.abs(lat-dec)*r)))/r;
+  return {'الفجر':noon-ang(-19.5),'الظهر':noon,'العصر':noon+ang(asr),'المغرب':noon+ang(-0.833),'العشاء':noon+ang(-17.5)};
+}
+var prayed=load('prayed','');
+function checkPray(){
+  if(!$('game').classList.contains('on') && !$('travel').classList.contains('on')) return;
+  // المواقيت بتوقيت القاهرة
+  var now=new Date(), h=now.getHours()+now.getMinutes()/60;
+  var home=EG[0], t=times(now,home[1],home[2]);
+  for(var n in t){
+    var key=now.toDateString()+n;
+    if(h>=t[n] && h<t[n]+0.25 && prayed!==key){ prayed=key; save('prayed',key); $('pname').textContent='حان وقت صلاة '+n; move={x:0,y:0}; show('pray'); return; }
+  }
+}
+setInterval(checkPray,5000);
+function prayNow(){ $('pname').textContent='(تجربة)'; move={x:0,y:0}; show('pray'); }
+function donePray(){ show('game'); }
+
+// ===== كاميرا من ورا اللاعب =====
+var ang=Math.PI, W=0, H=0, F=0, HOR=0, cam={x:0,y:0}, CAMH=95, NEAR=12;
+function toCam(x,y,z){ var dx=x-cam.x, dy=y-cam.y, s=Math.sin(ang), c=Math.cos(ang); return [dx*c+dy*s, z, dx*s-dy*c]; }
+function proj(p){ return [W/2+p[0]*F/p[2], HOR+(CAMH-p[1])*F/p[2]]; }
+function poly(pts,color){
+  var v=pts.map(function(p){return toCam(p[0],p[1],p[2]);}), out=[];
+  for(var i=0;i<v.length;i++){
+    var a=v[i], b=v[(i+1)%v.length];
+    if(a[2]>=NEAR) out.push(a);
+    if((a[2]>=NEAR)!==(b[2]>=NEAR)){ var t=(NEAR-a[2])/(b[2]-a[2]); out.push([a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, NEAR]); }
+  }
+  if(out.length<3) return;
+  g.fillStyle=color; g.beginPath();
+  out.forEach(function(p,i){ var q=proj(p); if(i) g.lineTo(q[0],q[1]); else g.moveTo(q[0],q[1]); });
+  g.closePath(); g.fill();
+}
+function flat(x,y,w,d,c){ poly([[x,y,0],[x+w,y,0],[x+w,y+d,0],[x,y+d,0]],c); }
+var SHOPS=['سوبر ماركت النور','صيدلية الشفاء','كشري البلد','فرن العيش','قهوة المحطة','موبايلات Joo','حلواني السعادة','مكتبة الأمل'];
+var SHIRTS=['#e63946','#1d8a99','#2a9d8f','#f4a261','#6a4c93','#eeeeee','#222831','#3a86ff'];
+var SKINS=['#d79a6a','#b87a4b','#e8b48a','#8d5a36'];
+function dot(c,x,y,rad){ g.fillStyle=c; g.beginPath(); g.arc(x,y,rad,0,7); g.fill(); }
+function limb(c,x1,y1,x2,y2,wd){ g.strokeStyle=c; g.lineWidth=wd; g.lineCap='round'; g.beginPath(); g.moveTo(x1,y1); g.lineTo(x2,y2); g.stroke(); }
+function figure(x,y,k,o){
+  var st=o.step||0;
+  g.save(); g.translate(x,y); g.scale(k,k);
+  g.fillStyle='#0005'; g.beginPath(); g.ellipse(0,0,28,7,0,0,7); g.fill();
+  limb(o.pants,-8,-46,-10-st*0.3,-6-Math.max(0,st),13); limb(o.pants,8,-46,10+st*0.3,-6-Math.max(0,-st),13);
+  dot('#111',-10-st*0.3,-4-Math.max(0,st),7); dot('#111',10+st*0.3,-4-Math.max(0,-st),7);
+  g.fillStyle=o.shirt; g.beginPath(); g.moveTo(-21,-88); g.quadraticCurveTo(0,-97,21,-88); g.lineTo(14,-43); g.lineTo(-14,-43); g.fill();
+  limb(o.shirt,-20,-84,-27,-66,10); limb(o.skin,-27,-66,-27-st*0.4,-47,8);
+  limb(o.shirt,20,-84,27,-66,10); limb(o.skin,27,-66,o.phone?15:27+st*0.4,o.phone?-86:-47,8);
+  if(o.phone){ g.fillStyle='#111'; g.fillRect(9,-102,9,18); }
+  limb(o.skin,0,-95,0,-89,10); dot(o.skin,0,-108,15); dot(o.hair,0,-112,15);
+  g.restore();
+}
+function person(p){
+  var c=toCam(p.x,p.y,0); if(c[2]<110) return;
+  var q=proj(c);
+  figure(q[0],q[1],F/c[2]*0.375,{shirt:SHIRTS[p.n%8],pants:p.n%2?'#23305c':'#3b3b3b',skin:SKINS[p.n%4],hair:p.n%3?'#1c120c':'#4a2e1a',step:Math.sin(Date.now()/130+p.n)*9,phone:p.phone});
+}
+function ball(c,x,y,z,rad){ var p=toCam(x,y,z); if(p[2]<110) return; var q=proj(p); dot(c,q[0],q[1],Math.min(200,rad*F/p[2])); }
+function tree(x,y){ box(x-3,y-3,6,6,0,30,25,false); ball('#2d6a4f',x,y,40,17); ball('#40916c',x-7,y,50,12); ball('#52b788',x+7,y,47,11); }
+function lamp(x,y){ box(x-2,y-2,4,4,0,70,220,false); ball('#fff3b0',x,y,74,6); }
+function carModel(c){
+  var x=c.x+4, y=c.y;
+  if(toCam(x+15,y+30,0)[2]<90) return;
+  box(x-2,y+7,34,12,0,12,0,false,'#151515'); box(x-2,y+43,34,12,0,12,0,false,'#151515');
+  box(x,y,30,62,8,22,c.hue,false);
+  box(x+3,y+14,24,30,22,35,0,false,'#9bd7ff');
+}
+function shopFront(pt,name,hue,dist){
+  poly([pt(0.06,0),pt(0.68,0),pt(0.68,32),pt(0.06,32)],'#26435c');
+  poly([pt(0.09,4),pt(0.36,4),pt(0.36,28),pt(0.09,28)],'#8ecae6');
+  poly([pt(0.39,4),pt(0.65,4),pt(0.65,28),pt(0.39,28)],'#bde0fe');
+  poly([pt(0.74,0),pt(0.9,0),pt(0.9,34),pt(0.74,34)],'#5a3825');
+  for(var i=0;i<8;i++) poly([pt(i/8,34),pt((i+1)/8,34),pt((i+1)/8,40),pt(i/8,40)],i%2?'#fff':'hsl('+((hue+180)%360)+',70%,50%)');
+  poly([pt(0.05,40),pt(0.95,40),pt(0.95,56),pt(0.05,56)],'#14213d');
+  var m=pt(0.5,48), c=toCam(m[0],m[1],m[2]);
+  if(dist<420 && c[2]>110){ var q=proj(c); g.font='bold '+Math.min(22,11*F/c[2])+'px sans-serif'; g.textAlign='center'; g.fillStyle='#ffd23f'; g.fillText(name,q[0],q[1]+4); }
+}
+function box(x,y,w,d,z0,z1,hue,windows,solid,shop){
+  var x2=x+w, y2=y+d;
+  function face(ax,ay,bx,by,light){
+    poly([[ax,ay,z0],[bx,by,z0],[bx,by,z1],[ax,ay,z1]],solid||'hsl('+hue+',32%,'+light+'%)');
+    if(!windows) return;
+    function pt(t,z){ return [ax+(bx-ax)*t, ay+(by-ay)*t, z]; }
+    for(var z=z0+66;z<z1-22;z+=34) for(var t=0.1;t<0.85;t+=0.23){
+      poly([pt(t-0.01,z-2),pt(t+0.15,z-2),pt(t+0.15,z+21),pt(t-0.01,z+21)],'#f1ead8');
+      poly([pt(t,z),pt(t+0.14,z),pt(t+0.14,z+19),pt(t,z+19)],(t*100+z)%3<1?'#ffe9a0':'#5b83a6');
+      poly([pt(t-0.02,z-5),pt(t+0.16,z-5),pt(t+0.16,z-2),pt(t-0.02,z-2)],'#6c6a66');
     }
-
-    const promptText = text.trim();
-    const userMsg = { id: `${Date.now()}_u`, role: "user", text: promptText };
-    const nextHistory = [...messages, userMsg];
-
-    setMessages(nextHistory);
-    setText("");
-    setThinking(true);
-    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
-
-    try {
-      const answer = await askGeminiAssistant(nextHistory, promptText);
-      setMessages((prev) => [
-        ...prev,
-        { id: `${Date.now()}_a`, role: "assistant", text: answer },
-      ]);
-    } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        { id: `${Date.now()}_e`, role: "assistant", text: `تعذر الرد الآن: ${err.message}` },
-      ]);
-    } finally {
-      setThinking(false);
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
-    }
+    poly([pt(0,z1-8),pt(1,z1-8),pt(1,z1),pt(0,z1)],'#e8e0cc');
+    if(shop) shopFront(pt,shop,hue,Math.hypot((ax+bx)/2-cam.x,(ay+by)/2-cam.y));
   }
-
-  return (
-    <KeyboardAvoidingView
-      style={styles.chatContainer}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={90}
-    >
-      <FlatList
-        ref={listRef}
-        data={messages}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={{ padding: 12 }}
-        renderItem={({ item }) => (
-          <View style={[styles.bubble, item.role === "user" ? styles.myBubble : styles.theirBubble]}>
-            <Text style={item.role === "user" ? styles.myText : styles.theirText}>{item.text}</Text>
-          </View>
-        )}
-      />
-      {thinking && (
-        <View style={styles.thinkingBar}>
-          <ActivityIndicator size="small" color="#0F6A4D" />
-          <Text style={styles.thinkingText}>نارو يفكر...</Text>
-        </View>
-      )}
-      <View style={styles.inputRow}>
-        <TextInput
-          style={styles.chatInput}
-          placeholder="اسأل نارو..."
-          value={text}
-          onChangeText={setText}
-          onSubmitEditing={send}
-        />
-        <TouchableOpacity style={styles.sendBtn} onPress={send} disabled={thinking}>
-          <Text style={styles.sendText}>{thinking ? "..." : "بعت"}</Text>
-        </TouchableOpacity>
-      </View>
-    </KeyboardAvoidingView>
-  );
+  if(cam.y<y) face(x,y,x2,y,52);
+  if(cam.y>y2) face(x2,y2,x,y2,46);
+  if(cam.x<x) face(x,y2,x,y,40);
+  if(cam.x>x2) face(x2,y,x2,y2,60);
+  if(CAMH>z1) poly([[x,y,z1],[x2,y,z1],[x2,y2,z1],[x,y2,z1]],'hsl('+hue+',40%,68%)');
 }
-
-/* ======================= مواعيد الصلاة ======================= */
-function formatTime(date) {
-  return date.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
+function sprite(icon,x,y,size,z){
+  var p=toCam(x,y,z||0); if(p[2]<110) return;
+  var q=proj(p), s=Math.min(300,size*F/p[2]); if(s<4) return;
+  g.font=s+'px sans-serif'; g.textAlign='center'; g.fillStyle='#fff'; g.fillText(icon,q[0],q[1]);
 }
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
+function blocked(x,y){
+  var i=Math.floor((x-ROAD)/BLOCK), j=Math.floor((y-ROAD)/BLOCK);
+  if(i<0||j<0||i>11||j>11) return false;
+  var lx=x-i*BLOCK-ROAD, ly=y-j*BLOCK-ROAD;
+  return lx>8 && lx<172 && ly>8 && ly<172;
 }
-
-function PrayerTimesScreen() {
-  const { user, updateUser } = useAuth();
-  const [times, setTimes] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  const loadLocationAndTimes = useCallback(async () => {
-    setLoading(true);
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      let loc;
-      if (status === "granted") {
-        loc = await Location.getCurrentPositionAsync({});
-        await AsyncStorage.setItem(LOCATION_KEY, JSON.stringify(loc.coords));
-      } else {
-        const cached = await AsyncStorage.getItem(LOCATION_KEY);
-        if (cached) loc = { coords: JSON.parse(cached) };
-      }
-      if (loc) {
-        const computed = getTodayPrayerTimes(loc.coords.latitude, loc.coords.longitude);
-        setTimes(computed);
-        await registerForLocalNotifications();
-        await scheduleTodayAdhanNotifications(loc.coords.latitude, loc.coords.longitude);
-      } else {
-        Alert.alert("محتاجين موقعك", "من غير إذن الموقع مش هنقدر نحسب مواعيد الصلاة.");
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadLocationAndTimes();
-  }, [loadLocationAndTimes]);
-
-  async function markPrayed(key) {
-    const log = { ...(user.prayerLog || {}) };
-    const day = todayKey();
-    log[day] = { ...(log[day] || {}), [key]: true };
-    await updateUser(user.username, { prayerLog: log }, { allowSelfPrayerLog: true });
+function drawPlayer(){
+  var cx=W/2, y=proj(toCam(me.x,me.y,0))[1], k=F/400;
+  g.save(); g.translate(cx,y); g.scale(k,k);
+  function r(c,x,y,w,h){ g.fillStyle=c; g.fillRect(x,y,w,h); }
+  if(inCar){ r('#111',-62,-24,24,26); r('#111',38,-24,24,26); r('#e63946',-65,-62,130,46); r('#b52a36',-44,-95,88,36); r('#9bd7ff',-36,-88,72,24); r('#ffd23f',-58,-50,22,12); r('#ffd23f',36,-50,22,12); }
+  g.restore();
+  if(!inCar) figure(cx,y,k,{shirt:'#ffd23f',pants:'#23305c',skin:'#d79a6a',hue:0,hair:'#2a1a10',step:move.y?Math.sin(Date.now()/90)*11:0});
+  return;
+}
+function loop(ts){
+  requestAnimationFrame(loop);
+  var dt=Math.max(0,Math.min((ts-last)/1000,0.05)); last=ts;
+  if(!$('game').classList.contains('on')) return;
+  var sp=inCar?260:100;
+  ang+=move.x*2.2*dt;
+  var go_=-move.y*sp*dt, nx=Math.max(0,Math.min(SIZE,me.x+Math.sin(ang)*go_)), ny=Math.max(0,Math.min(SIZE,me.y-Math.cos(ang)*go_));
+  if(!blocked(nx,me.y)) me.x=nx;
+  if(!blocked(me.x,ny)) me.y=ny;
+  people.concat(cars).forEach(function(p){ p.y=(p.y+p.v*dt)%SIZE; });
+  W=cv.width; H=cv.height; F=Math.min(W,H)*0.95; HOR=H*0.4;
+  var back=0; while(back<150 && !blocked(me.x-Math.sin(ang)*(back+10), me.y+Math.cos(ang)*(back+10))) back+=10;
+  back=Math.max(60,back); CAMH=95*back/150; cam.x=me.x-Math.sin(ang)*back; cam.y=me.y+Math.cos(ang)*back;
+  var sky=g.createLinearGradient(0,0,0,HOR); sky.addColorStop(0,'#3a7bd5'); sky.addColorStop(1,'#ffd9a0');
+  g.fillStyle=sky; g.fillRect(0,0,W,HOR); g.fillStyle='#4b4f5c'; g.fillRect(0,HOR,W,H-HOR);
+  for(var a=0;a<12;a++) for(var b=0;b<12;b++){ if(Math.hypot(a*BLOCK+35-cam.x,b*BLOCK+35-cam.y)<600) for(var z=8;z<65;z+=14) flat(a*BLOCK+z,b*BLOCK+72,7,24,'#ddd'); }
+  var list=[];
+  function add(x,y,draw){ var d=toCam(x,y,0)[2]; if(d>-200 && d<1400) list.push({d:Math.hypot(x-cam.x,y-cam.y),draw:draw}); }
+  for(var i=0;i<12;i++) for(var j=0;j<12;j++){
+    var x=i*BLOCK+ROAD, y=j*BLOCK+ROAD, w=BLOCK-ROAD;
+    if(Math.hypot(x+95-cam.x,y+95-cam.y)>1400) continue;
+    flat(x,y,w,w,'#b9b4a8'); flat(x+14,y+14,w-28,w-28,'#8f8a80');
+    (function(i,j,x,y){
+      var h=130+((i*37+j*61)%5)*35, hue=(i*47+j*83+S.city.length*31)%360;
+      var near=Math.hypot(Math.max(x+20-cam.x,0,cam.x-x-160), Math.max(y+20-cam.y,0,cam.y-y-160));
+      if(toCam(x+90,y+90,0)[2]>-200) list.push({d:near,draw:function(){
+        var mosque=(i*3+j)%7===3;
+        box(x+20,y+20,140,140,0,h,mosque?42:hue,near<650,null,mosque?'مسجد':SHOPS[(i*5+j*3)%8]);
+        if(mosque){ box(x+135,y+135,20,20,h,h+90,42,false); ball('#2a9d8f',x+145,y+145,h+98,12); ball('#2a9d8f',x+90,y+90,h+12,40); }
+      }});
+      add(x+9,y+95,function(){ tree(x+9,y+95); });
+      add(x+181,y+95,function(){ tree(x+181,y+95); });
+      add(x+95,y+9,function(){ lamp(x+95,y+9); });
+      add(x-8,y-8,function(){ if(Math.hypot(x-cam.x,y-cam.y)<500) sprite(STREETS[j],x-8,y-8,14,60); });
+    })(i,j,x,y);
   }
-
-  if (loading) {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#0F6A4D" />
-      </View>
-    );
+  for(var l=0;l<SIZE;l+=60) for(var k=0;k<12;k++){ if(Math.hypot(k*BLOCK+35-cam.x,l-cam.y)<600) flat(k*BLOCK+33,l,4,28,'#eee'); }
+  people.forEach(function(p){ add(p.x,p.y,function(){ person(p); }); });
+  cars.forEach(function(c){ add(c.x+20,c.y,function(){ carModel(c); }); });
+  if(target) add(target.x,target.y,function(){ sprite(target.type==='race'?'🏁':'📦',target.x,target.y,60,10); });
+  list.push({d:back,draw:drawPlayer});
+  list.sort(function(a,b){return b.d-a.d;}).forEach(function(o){o.draw();});
+  if(target){
+    var dist=Math.hypot(target.x-me.x,target.y-me.y), rel=Math.atan2(target.x-me.x,me.y-target.y)-ang;
+    g.save(); g.translate(W/2,H*0.25); g.rotate(rel); g.fillStyle='#ffd23f'; g.beginPath(); g.moveTo(0,-30); g.lineTo(18,14); g.lineTo(-18,14); g.fill(); g.restore();
+    if(dist<45){ S.money+=target.type==='race'?200:100; save('game',S); target=null; }
+    else if(target.type==='race'){ left-=dt; if(left<=0) target=null; }
   }
-
-  const day = todayKey();
-  const todayLog = (user.prayerLog || {})[day] || {};
-
-  return (
-    <View style={styles.prayerContainer}>
-      <Text style={styles.title}>مواعيد الصلاة النهاردة</Text>
-      {times &&
-        Object.keys(PRAYER_LABELS).map((key) => {
-          const prayed = !!todayLog[key];
-          return (
-            <View key={key} style={styles.row}>
-              <View>
-                <Text style={styles.prayerName}>{PRAYER_LABELS[key]}</Text>
-                <Text style={styles.prayerTime}>{formatTime(times[key])}</Text>
-              </View>
-              <TouchableOpacity
-                style={[styles.checkBtn, prayed && styles.checkedBtn]}
-                onPress={() => markPrayed(key)}
-              >
-                <Text style={prayed ? styles.checkedText : styles.checkText}>
-                  {prayed ? "✓ صليت" : "علّم إنك صليت"}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          );
-        })}
-      <TouchableOpacity style={styles.refreshBtn} onPress={loadLocationAndTimes}>
-        <Text style={styles.refreshText}>تحديث الموقع والمواعيد</Text>
-      </TouchableOpacity>
-    </View>
-  );
+  $('hud').textContent='👤 '+current+' | 💰 '+S.money+' | 📍 '+S.country+' - '+S.city+(target&&target.type==='race'?' | ⏱️ '+Math.ceil(left):'');
 }
 
-/* ======================= الاشتراك ======================= */
-function daysLeft(expiresAt) {
-  if (!expiresAt) return null;
-  return Math.max(0, Math.ceil((expiresAt - Date.now()) / (1000 * 60 * 60 * 24)));
+var pad=$('pad');
+function steer(e){
+  var b=pad.getBoundingClientRect(), x=(e.clientX-b.left-70)/50, y=(e.clientY-b.top-70)/50, l=Math.max(1,Math.hypot(x,y));
+  move={x:x/l,y:y/l};
 }
-
-function SubscriptionScreen() {
-  const { user } = useAuth();
-  const active = hasActiveSubscription(user);
-  const remaining = daysLeft(user.subscriptionExpiresAt);
-
-  return (
-    <ScrollView contentContainerStyle={styles.subContainer}>
-      <Text style={styles.title}>الاشتراك الشهري</Text>
-      <View style={[styles.statusCard, active ? styles.activeCard : styles.inactiveCard]}>
-        <Text style={styles.statusText}>
-          {active ? "اشتراكك شغال ✅" : "اشتراكك مش شغال حاليًا"}
-        </Text>
-        {active && remaining !== null && (
-          <Text style={styles.statusSub}>باقي {remaining} يوم</Text>
-        )}
-      </View>
-      <Text style={styles.sectionTitle}>إزاي تشترك؟</Text>
-      <Text style={styles.step}>
-        1. حوّل {MONTHLY_PRICE} على الرقم ده (فودافون كاش / إنستاباي):
-      </Text>
-      <Text style={styles.walletNumber}>{WALLET_NUMBER}</Text>
-      <Text style={styles.step}>2. ابعت صورة إيصال التحويل لصاحب التطبيق.</Text>
-      <Text style={styles.step}>3. هيفعّلك الاشتراك يدويًا من لوحة التحكم.</Text>
-      <Text style={styles.note}>
-        الاشتراك ده مقابل استخدام التطبيق لمدة شهر، وبيتجدد كل شهر بنفس الطريقة.
-      </Text>
-    </ScrollView>
-  );
-}
-
-/* ======================= لوحة الإدارة (للأدمن فقط) ======================= */
-function AdminScreen() {
-  const { user, getAllUsers, updateUser } = useAuth();
-  const [users, setUsers] = useState([]);
-
-  const load = useCallback(async () => {
-    if (!user?.isAdmin) return;
-    try {
-      const all = await getAllUsers();
-      setUsers(Object.values(all));
-    } catch (e) {
-      Alert.alert("غير مسموح", e.message);
-    }
-  }, [user, getAllUsers]);
-
-  useFocusEffect(
-    useCallback(() => {
-      load();
-    }, [load])
-  );
-
-  if (!user?.isAdmin) {
-    return (
-      <View style={styles.center}>
-        <Text style={styles.lockedText}>هذه الشاشة مخصصة للأدمن فقط.</Text>
-      </View>
-    );
-  }
-
-  async function approveSubscription(username) {
-    try {
-      await updateUser(username, {
-        subscriptionActive: true,
-        subscriptionExpiresAt: Date.now() + THIRTY_DAYS_MS,
-      });
-      await load();
-    } catch (e) {
-      Alert.alert("خطأ", e.message);
-    }
-  }
-
-  async function revokeSubscription(username) {
-    try {
-      await updateUser(username, {
-        subscriptionActive: false,
-        subscriptionExpiresAt: null,
-      });
-      await load();
-    } catch (e) {
-      Alert.alert("خطأ", e.message);
-    }
-  }
-
-  return (
-    <View style={styles.prayerContainer}>
-      <Text style={styles.title}>لوحة التحكم</Text>
-      <FlatList
-        data={users}
-        keyExtractor={(u) => u.username}
-        renderItem={({ item }) => {
-          const active = hasActiveSubscription(item);
-          return (
-            <View style={styles.adminRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.username}>
-                  {item.username} {item.isAdmin ? "👑" : ""}
-                </Text>
-                <Text style={styles.status}>{active ? "مشترك ✅" : "مش مشترك ❌"}</Text>
-              </View>
-              {!item.isAdmin && (
-                <TouchableOpacity
-                  style={[styles.adminBtn, active ? styles.revokeBtn : styles.approveBtn]}
-                  onPress={() =>
-                    active ? revokeSubscription(item.username) : approveSubscription(item.username)
-                  }
-                >
-                  <Text style={styles.adminBtnText}>{active ? "إلغاء" : "فعّل شهر"}</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          );
-        }}
-      />
-    </View>
-  );
-}
-
-/* ======================= التنقل وحماية المسارات ======================= */
-const Stack = createNativeStackNavigator();
-const Tab = createBottomTabNavigator();
-
-function LogoutButton() {
-  const { logout } = useAuth();
-  return (
-    <TouchableOpacity onPress={logout} style={{ marginEnd: 12 }}>
-      <Text style={{ color: "#0F6A4D", fontWeight: "700" }}>خروج</Text>
-    </TouchableOpacity>
-  );
-}
-
-function LockedScreen() {
-  return (
-    <View style={styles.center}>
-      <Text style={styles.lockedText}>
-        القسم ده محتاج اشتراك شغال. روح لقسم "الاشتراك" وفعّله الأول.
-      </Text>
-    </View>
-  );
-}
-
-function MainTabs() {
-  const { user } = useAuth();
-  const active = hasActiveSubscription(user);
-  const isAdmin = user?.isAdmin === true;
-
-  return (
-    <Tab.Navigator
-      screenOptions={{
-        headerRight: () => <LogoutButton />,
-        tabBarActiveTintColor: "#0F6A4D",
-      }}
-    >
-      <Tab.Screen
-        name="الشات"
-        component={active ? ChatScreen : LockedScreen}
-        options={{ title: active ? "الشات" : "🔒 الشات" }}
-      />
-      <Tab.Screen
-        name="Naro"
-        component={active ? NaroScreen : LockedScreen}
-        options={{ title: active ? "Naro" : "🔒 Naro" }}
-      />
-      <Tab.Screen name="الصلاة" component={PrayerTimesScreen} />
-      <Tab.Screen name="الاشتراك" component={SubscriptionScreen} />
-      {isAdmin && <Tab.Screen name="الإدارة" component={AdminScreen} />}
-    </Tab.Navigator>
-  );
-}
-
-function RootNavigator() {
-  const { user, loading } = useAuth();
-  if (loading) return null;
-  return (
-    <NavigationContainer>
-      {user ? (
-        <MainTabs />
-      ) : (
-        <Stack.Navigator screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="Login" component={LoginScreen} />
-          <Stack.Screen name="Signup" component={SignupScreen} />
-        </Stack.Navigator>
-      )}
-    </NavigationContainer>
-  );
-}
+pad.onpointerdown=function(e){ pad.setPointerCapture(e.pointerId); steer(e); };
+pad.onpointermove=function(e){ if(e.buttons) steer(e); };
+pad.onpointerup=pad.onpointercancel=function(){ move={x:0,y:0}; };
+</script>
+</body>
+</html>
+`;
 
 export default function App() {
   return (
-    <AuthProvider>
-      <StatusBar style="dark" />
-      <RootNavigator />
-    </AuthProvider>
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#10132b' }}>
+      <StatusBar hidden />
+      <WebView originWhitelist={['*']} source={{ html, baseUrl: 'https://nero.local' }} javaScriptEnabled domStorageEnabled />
+    </SafeAreaView>
   );
 }
-
-/* ======================= الأشكال ======================= */
-const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: "center", padding: 24, backgroundColor: "#fff" },
-  logo: { fontSize: 42, fontWeight: "800", textAlign: "center", color: "#0F6A4D" },
-  subtitle: { textAlign: "center", color: "#666", marginBottom: 32, marginTop: 4 },
-  input: {
-    borderWidth: 1,
-    borderColor: "#ddd",
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 14,
-    fontSize: 16,
-    textAlign: "right",
-  },
-  button: { backgroundColor: "#0F6A4D", borderRadius: 12, padding: 16, alignItems: "center", marginTop: 8 },
-  buttonText: { color: "#fff", fontSize: 17, fontWeight: "700" },
-  link: { textAlign: "center", marginTop: 20, color: "#0F6A4D" },
-
-  chatContainer: { flex: 1, backgroundColor: "#f3f3f3" },
-  configBanner: { backgroundColor: "#FFF3CD", padding: 10, borderBottomWidth: 1, borderBottomColor: "#FFEEBA" },
-  configBannerText: { color: "#664D03", fontSize: 12, textAlign: "center" },
-  bubble: { maxWidth: "80%", padding: 10, borderRadius: 14, marginBottom: 8 },
-  myBubble: { backgroundColor: "#0F6A4D", alignSelf: "flex-end" },
-  theirBubble: { backgroundColor: "#fff", alignSelf: "flex-start" },
-  myText: { color: "#fff", fontSize: 15 },
-  theirText: { color: "#222", fontSize: 15 },
-  sender: { fontSize: 11, color: "#888", marginBottom: 2 },
-  thinkingBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    backgroundColor: "#eef6f2",
-  },
-  thinkingText: { marginStart: 8, color: "#0F6A4D", fontSize: 13 },
-  inputRow: {
-    flexDirection: "row",
-    padding: 10,
-    borderTopWidth: 1,
-    borderTopColor: "#ddd",
-    backgroundColor: "#fff",
-  },
-  chatInput: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: "#ddd",
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    textAlign: "right",
-  },
-  sendBtn: {
-    marginStart: 8,
-    backgroundColor: "#0F6A4D",
-    borderRadius: 20,
-    paddingHorizontal: 18,
-    justifyContent: "center",
-  },
-  sendText: { color: "#fff", fontWeight: "700" },
-
-  center: { flex: 1, justifyContent: "center", alignItems: "center", padding: 30 },
-  lockedText: { fontSize: 16, textAlign: "center", color: "#666", lineHeight: 26 },
-
-  prayerContainer: { flex: 1, backgroundColor: "#fff", padding: 16 },
-  title: { fontSize: 22, fontWeight: "800", textAlign: "center", marginBottom: 20, color: "#0F6A4D" },
-  row: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee",
-  },
-  prayerName: { fontSize: 18, fontWeight: "700", textAlign: "right" },
-  prayerTime: { fontSize: 15, color: "#666", textAlign: "right" },
-  checkBtn: {
-    borderWidth: 1,
-    borderColor: "#0F6A4D",
-    borderRadius: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-  },
-  checkedBtn: { backgroundColor: "#0F6A4D" },
-  checkText: { color: "#0F6A4D", fontWeight: "600" },
-  checkedText: { color: "#fff", fontWeight: "600" },
-  refreshBtn: { marginTop: 24, alignItems: "center" },
-  refreshText: { color: "#0F6A4D" },
-
-  subContainer: { padding: 20, flexGrow: 1 },
-  statusCard: { borderRadius: 14, padding: 16, marginBottom: 24, alignItems: "center" },
-  activeCard: { backgroundColor: "#E6F4EC" },
-  inactiveCard: { backgroundColor: "#FDEDED" },
-  statusText: { fontSize: 17, fontWeight: "700" },
-  statusSub: { marginTop: 4, color: "#555" },
-  sectionTitle: { fontSize: 17, fontWeight: "700", marginBottom: 8, textAlign: "right" },
-  step: { fontSize: 15, color: "#333", textAlign: "right", marginBottom: 8, lineHeight: 22 },
-  walletNumber: {
-    fontSize: 22,
-    fontWeight: "800",
-    color: "#0F6A4D",
-    textAlign: "center",
-    backgroundColor: "#f0f0f0",
-    padding: 10,
-    borderRadius: 10,
-    marginBottom: 12,
-  },
-  note: { marginTop: 20, fontSize: 13, color: "#888", textAlign: "right", lineHeight: 20 },
-
-  adminRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee",
-  },
-  username: { fontSize: 16, fontWeight: "700", textAlign: "right" },
-  status: { fontSize: 13, color: "#666", textAlign: "right" },
-  adminBtn: { borderRadius: 10, paddingVertical: 8, paddingHorizontal: 14 },
-  approveBtn: { backgroundColor: "#0F6A4D" },
-  revokeBtn: { backgroundColor: "#c0392b" },
-  adminBtnText: { color: "#fff", fontWeight: "700" },
-});
