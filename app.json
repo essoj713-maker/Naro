@@ -2,11 +2,11 @@
   "expo": {
     "name": "Nero Mobaile",
     "slug": "nero-mobaile",
+    "owner": "yossefjoos-team",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./icon.png",
-    "android": {
-      "package": "com.joo.neromobaile"
-    }
+    "android": { "package": "com.joo.neromobaile" },
+    "extra": { "eas": { "projectId": "PUT-ID-HERE" } }
   }
 }
